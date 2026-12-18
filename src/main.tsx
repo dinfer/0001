@@ -2,12 +2,13 @@ import { render } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 import { useMutative } from 'use-mutative'
 import { createScene } from './scene'
+import '@unocss/reset/tailwind.css'
 import 'virtual:uno.css'
 import './style.css'
 
 function App() {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const scene = useRef<ReturnType<typeof createScene>>()
+  const scene = useRef<ReturnType<typeof createScene> | null>(null)
   const [state, update] = useMutative({ paused: false, taps: 0 })
 
   useEffect(() => {
