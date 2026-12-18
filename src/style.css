@@ -1,0 +1,18 @@
+body {
+  margin: 0;
+  background: #070d1c;
+  color: #eafaff;
+  font-family: system-ui, sans-serif;
+  user-select: none;
+}
+.hud {
+  padding: calc(20px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right))
+           calc(36px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
+}
+button {
+  background: #ffffff0c;
+  border: 1px solid #ffffff40;
+  color: inherit;
+  cursor: pointer;
+}
+button:active { background: #ffffff25; }
