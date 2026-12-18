@@ -1,19 +1,23 @@
-import { Camera, Geometry, Mesh, Program, Renderer, RenderTarget } from 'ogl'
+import { Camera, Geometry, Mesh, Program, Renderer, RenderTarget, Triangle } from 'ogl'
 import { garden } from './garden'
-import { gardenOrbit } from './orbit'
+import { brushes } from './brushes'
+import leafVertex from './leaves.vert?raw'
+import lens from './lens.frag?raw'
+import sky from './sky.frag?raw'
+import { gardenOrbit, focusDistance } from './orbit'
 import vertex from './garden.vert?raw'
 import fragment from './garden.frag?raw'
 
 export function createScene(canvas: HTMLCanvasElement) {
   const renderer = new Renderer({ canvas, antialias: true })
   const { gl } = renderer
-  const { position, tint, foliage } = garden()
+  const { position, tint, foliage, cards } = garden()
   const geometry = new Geometry(gl, {
     position: { size: 3, data: position },
     foliage: { size: 4, data: foliage, normalized: true, type: gl.BYTE },
     tint: { size: 4, data: tint, normalized: true, type: gl.UNSIGNED_BYTE },
   })
-  const camera = new Camera(gl, { near: 0.1, far: 65 })
+  const camera = new Camera(gl, { near: 0.4, far: 65 })
   let frame = 0,
     paused = true
   const orbit = gardenOrbit(camera, canvas, () => {
@@ -49,37 +53,99 @@ export function createScene(canvas: HTMLCanvasElement) {
   renderer.render({ scene, camera: light, target })
 
   const time = { value: 0 },
-    sunset = { value: 0 }
-  const program = new Program(gl, {
-    vertex,
-    fragment,
-    cullFace: false,
-    uniforms: {
-      time,
-      sunset,
-      lightMatrix: { value: light.projectionViewMatrix },
-      shadowMap: { value: target.texture },
-    },
-  })
+    sunset = { value: 0 },
+    focus = { value: focusDistance }
+  const common = {
+    time,
+    sunset,
+    focus,
+    lightMatrix: { value: light.projectionViewMatrix },
+    shadowMap: { value: target.texture },
+  }
+  const program = new Program(gl, { vertex, fragment, cullFace: false, uniforms: { ...common } })
   scene.program = program
-  gl.clearColor(1, 0.946, 0.79, 1)
-  const trace = new URLSearchParams(location.search).has('stats')
-  let draws = 0
-  if (trace)
-    scene.onBeforeRender(() => {
-      draws++
+
+  const atlas = brushes(gl)
+  const define = (source: string, name: string) =>
+    source.replace('#version 300 es', '#version 300 es\n#define ' + name)
+  const leafProgram = new Program(gl, {
+    vertex: leafVertex,
+    fragment: define(fragment, 'CUTOUT'),
+    cullFace: false,
+    uniforms: { ...common, brushes: { value: atlas } },
+  })
+  const cardGeometry = new Geometry(gl, {
+    position: { size: 2, data: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]) },
+    index: { data: new Uint16Array([0, 1, 2, 0, 2, 3]) },
+    centerWidth: { size: 4, data: cards, stride: 48, instanced: 1 },
+  })
+  for (const [name, offset] of [
+    ['normalHeight', 16],
+    ['pigment', 32],
+  ] as const) {
+    cardGeometry.addAttribute(name, {
+      size: 4,
+      data: cards,
+      stride: 48,
+      offset,
+      instanced: 1,
+      buffer: cardGeometry.attributes.centerWidth.buffer,
     })
+  }
+  const leaves = new Mesh(gl, {
+    geometry: cardGeometry,
+    program: leafProgram,
+    frustumCulled: false,
+    renderOrder: 1,
+  })
+  leaves.setParent(scene)
+
+  const screenGeometry = new Triangle(gl)
+  const screenVertex = `#version 300 es
+    in vec2 position;
+    out vec2 screen;
+    void main(){screen=position*.5+.5;gl_Position=vec4(position,1.,1.);}`
+  const color = new RenderTarget(gl, { width: 1, height: 1 })
+  const soft = new RenderTarget(gl, { width: 1, height: 1, depth: false })
+  function fullscreen(fragment: string, uniforms: Record<string, { value: unknown }>) {
+    const program = new Program(gl, {
+      vertex: screenVertex,
+      fragment,
+      uniforms,
+      depthTest: false,
+      depthWrite: false,
+    })
+    return new Mesh(gl, { geometry: screenGeometry, program, frustumCulled: false })
+  }
+  const backdrop = fullscreen(sky, { sunset })
+  backdrop.renderOrder = -1
+  backdrop.setParent(scene)
+  const blur = fullscreen(lens, { source: { value: color.texture } })
+  const composite = fullscreen(define(lens, 'COMPOSITE'), {
+    source: { value: color.texture },
+    soft: { value: soft.texture },
+  })
+  const trace = new URLSearchParams(location.search).has('stats')
+  let draws = 0,
+    ready = false
+  if (trace)
+    for (const mesh of [scene, leaves, backdrop, blur, composite])
+      mesh.onBeforeRender(() => {
+        draws++
+      })
   let frames = 0,
     start = performance.now()
   function draw() {
-    if (camera.type !== 'orthographic') return
-    orbit.update()
+    if (!ready) return
+    focus.value = orbit.update()
     draws = 0
-    renderer.render({ scene, camera })
+    renderer.render({ scene, camera, target: color })
+    renderer.render({ scene: blur, target: soft })
+    renderer.render({ scene: composite })
     if (trace && ++frames === 120) {
       console.table({
         fps: 120000 / (performance.now() - start),
-        triangles: position.length / 9,
+        triangles: position.length / 9 + cards.length / 6 + 3,
         drawsPerFrame: draws,
         dpr: renderer.dpr,
         error: gl.getError(),
@@ -97,9 +163,14 @@ export function createScene(canvas: HTMLCanvasElement) {
       if (!width || !height) return
       renderer.dpr = Math.min(devicePixelRatio, 1.5)
       renderer.setSize(width, height)
-      const halfHeight = Math.max(7.7, (4.15 * height) / width)
-      const halfWidth = (halfHeight * width) / height
-      camera.orthographic({ left: -halfWidth, right: halfWidth, top: halfHeight, bottom: -halfHeight })
+      color.setSize(canvas.width, canvas.height)
+      soft.setSize(Math.ceil(canvas.width / 2), Math.ceil(canvas.height / 2))
+      const halfHeight = Math.max(7.2, (3.75 * height) / width)
+      camera.perspective({
+        aspect: width / height,
+        fov: (360 * Math.atan(halfHeight / focusDistance)) / Math.PI,
+      })
+      ready = true
       draw()
     },
   )
@@ -133,9 +204,16 @@ export function createScene(canvas: HTMLCanvasElement) {
       geometry.remove()
       depth.remove()
       program.remove()
-      gl.deleteTexture(target.texture.texture)
-      gl.deleteRenderbuffer(target.depthBuffer)
-      gl.deleteFramebuffer(target.buffer)
+      cardGeometry.remove()
+      screenGeometry.remove()
+      leafProgram.remove()
+      for (const mesh of [backdrop, blur, composite]) mesh.program.remove()
+      gl.deleteTexture(atlas.texture)
+      for (const pass of [target, color, soft]) {
+        gl.deleteTexture(pass.texture.texture)
+        if (pass.depthBuffer) gl.deleteRenderbuffer(pass.depthBuffer)
+        gl.deleteFramebuffer(pass.buffer)
+      }
     },
   }
 }

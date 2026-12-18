@@ -1,9 +1,10 @@
 import { Orbit, Vec3, type Camera } from 'ogl'
 
+export const focusDistance = Math.hypot(15.5, 5.7)
+
 export function gardenOrbit(camera: Camera, canvas: HTMLCanvasElement, invalidate: () => void) {
-  const target = new Vec3(0, 1.45, 0)
-  camera.position.set(0, 16.45, 26)
-  const radius = camera.position.distance(target)
+  const target = new Vec3(0, 1.75, 0)
+  camera.position.set(0, 7.45, 15.5)
   const controls = new Orbit(camera, {
     element: canvas,
     target,
@@ -12,18 +13,16 @@ export function gardenOrbit(camera: Camera, canvas: HTMLCanvasElement, invalidat
     inertia: 0,
     rotateSpeed: 0.68,
     minPolarAngle: Math.PI / 7,
-    maxPolarAngle: Math.atan2(26, 15),
-    minDistance: radius / 2,
-    maxDistance: radius,
+    maxPolarAngle: Math.atan2(15.5, 5.7),
+    minDistance: focusDistance / 2,
+    maxDistance: focusDistance,
   })
 
-  // Orbit's dolly changes distance, which alone has no effect on orthographic scale.
+  // Keep the lens fixed, dolly towards the courtyard on pinch.
   function update() {
     controls.update()
-    camera.zoom = radius / controls.offset.distance()
-    camera.orthographic()
+    return controls.offset.distance()
   }
-
   // Re-anchor the remaining finger after a pinch. Orbit only clears state on touchend.
   function reanchor(event: TouchEvent) {
     if (event.touches.length !== 1) return

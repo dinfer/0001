@@ -4,16 +4,18 @@ import { garden } from '../src/garden.ts'
 
 test('garden geometry is deterministic and fits the portrait scene budget', (t) => {
   const data = garden()
-  const { position, tint, foliage } = data
+  const { position, tint, foliage, cards } = data
   assert.deepEqual(data, garden())
   assert.equal(foliage.length, tint.length)
   assert(position.every(Number.isFinite))
   assert.equal(position.length % 9, 0)
   assert.equal(tint.length, (position.length / 3) * 4)
-  const triangles = position.length / 9
+  assert.equal(cards.length % 12, 0)
+  assert(cards.every(Number.isFinite))
+  const triangles = position.length / 9 + cards.length / 6 + 3
   assert(triangles > 0 && triangles <= 100000)
   assert(tint.some((weight, i) => i % 4 === 3 && weight > 0))
   t.diagnostic(
-    `${triangles} triangles, ${position.byteLength + tint.byteLength + foliage.byteLength} bytes`,
+    `${triangles} triangles, ${position.byteLength + tint.byteLength + foliage.byteLength + cards.byteLength} bytes`,
   )
 })

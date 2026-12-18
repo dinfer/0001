@@ -3,8 +3,10 @@
 竖屏 3D 场景原型。使用 Node.js 24，依次执行 `npm ci`、`npm test`、`npm run dev`，从开发服务器的 `/0001/` 路径进入。需要 WebGL 2。右下角按钮可切换暮色和暂停风动，默认遵循设备的减少动态效果设置。
 
 - `src/garden.ts` 按固定种子生成庭院网格，顶点颜色的第四个通道保存风动权重。
-- `src/scene.ts` 设置 OGL 正交相机、静态阴影和渲染循环。阴影按初始姿态烘焙，不随草叶和旗帜摆动。
+- `src/scene.ts` 设置 OGL 透视相机、静态阴影和渲染循环。阴影按初始姿态烘焙，不随草叶和旗帜摆动。
 - `src/garden.vert` 和 `src/garden.frag` 负责风动、漫反射、阴影采样和远景雾。
+- `src/brushes.ts` 创建草叶和树叶图集，`src/leaves.vert` 负责实例化叶簇。
+- `src/lens.frag` 根据镜头与庭院中心的距离对焦，以半分辨率处理景深。
 - `src/main.tsx` 用 Preact 和 use-mutative 管理 HUD。Tailwind reset 在 UnoCSS Wind3 工具类之前加载。
 
 使用 `/0001/?stats` 在控制台每 120 帧查看帧率、三角形数量、绘制次数、DPR 和 GL 错误码。帧率以实际设备为准。几何测试检查确定性、数据布局、坐标和十万三角形预算。
