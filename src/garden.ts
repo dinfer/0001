@@ -20,11 +20,21 @@ function trail(z: number) {
 // One static batch. The fourth tint component controls vertex displacement in the wind.
 export function garden(seed = 37) {
   const positions: number[] = [],
-    tints: number[] = []
+    tints: number[] = [],
+    foliage: number[] = []
+  // Signed bytes: smooth canopy normal or grass coordinates, plus a material tag.
+  let canopy: Point | undefined
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
   const pick = (palette: number[]) => palette[Math.floor(random() * palette.length)]
   function vertex([x, y, z]: Point, color: number, motion = 0) {
     positions.push(x, y, z)
+    if (canopy) {
+      const dx = x - canopy[0],
+        dy = y - canopy[1],
+        dz = z - canopy[2]
+      const scale = 127 / Math.max(0.001, hypot(dx, dy, dz))
+      foliage.push(dx * scale, dy * scale, dz * scale, 127)
+    } else foliage.push(0, 0, 0, 0)
     tints.push(color >> 16, (color >> 8) & 255, color & 255, motion)
   }
   function tri(a: Point, b: Point, c: Point, color: number, motion = 0) {
@@ -84,6 +94,7 @@ export function garden(seed = 37) {
     quad(base[0], base[1], base[2], base[3], color)
   }
   function crown(x: number, y: number, z: number, r: number, h: number, color: number, n = 7) {
+    if (r > 0.2) canopy = [x, y, z]
     const ring = (i: number, t: number) =>
       polar(x, y + h * t, z, r * (0.92 + random() * 0.16), (tau * i) / n)
     const lower = Array.from({ length: n }, (_, i) => ring(i, -0.32))
@@ -94,29 +105,31 @@ export function garden(seed = 37) {
       tri(upper[i], upper[j], [x, y + h, z], color)
       tri(lower[i], lower[j], [x, y - h, z], color)
     }
+    canopy = undefined
   }
 
   const meadow = [0xb0c96a, 0xb8cc70, 0xb6cb69, 0xb3c969]
   const earth = [0xe4be87, 0xeac993, 0xe6bf89]
   // Bend the grid with the trail so its edges follow the curve continuously.
   function land(u: number, z: number): Point {
-    const shoulder = Math.min(1, (6 - abs(u)) / 5)
+    const shoulder = Math.max(0, Math.min(1, (6 - abs(u)) / 5))
     const x = u + shoulder * trail(max(0, z)) + 0.05 * sin(z * 8 + u * 5)
     return [x, ground(x, z), z]
   }
-  for (let i = -24; i < 24; i++)
-    for (let j = -88; j < 88; j++) {
-      const x = i / 4,
-        z = j / 4
-      const path = z > 0 && abs(x + 0.125) < 0.6
-      quad(
-        land(x, z),
-        land(x + 0.25, z),
-        land(x + 0.25, z + 0.25),
-        land(x, z + 0.25),
-        pick(path ? earth : meadow),
-      )
+  // Keep the original seed sequence in the courtyard. The peripheral strips
+  // share boundary vertices and grow coarser beyond the original field.
+  function strip(a: number, b: number, central: boolean) {
+    for (let z = -26; z < 26;) {
+      const outer = z < -22 || z >= 22
+      const next = z + (outer ? 2 : 0.25)
+      const palette = z > 0 && abs((a + b) / 2) < 0.6 ? earth : meadow
+      const color = central && !outer ? pick(palette) : palette[0]
+      quad(land(a, z), land(b, z), land(b, next), land(a, next), color)
+      z = next
     }
+  }
+  for (let i = -24; i < 24; i++) strip(i / 4, (i + 1) / 4, true)
+  for (const side of [-1, 1]) for (let i = 6; i < 26; i += 2) strip(i * side, (i + 2) * side, false)
 
   const stone = [0xefd5ad, 0xe8c99d, 0xf3dcb7, 0xeacfa8, 0xe4c397]
   const roof = [0xc45a3c, 0xb74c36, 0xd56b48, 0xd36a42, 0xbd5034]
@@ -281,16 +294,32 @@ export function garden(seed = 37) {
       if (random() < 0.055) crown(x, y + 0.008, z, 0.05 + random() * 0.09, 0.03, 0xf3d49d, 5)
       continue
     }
-    const h = 0.06 + random() * 0.17
-    tri(
-      [x - 0.035, y - 0.03, z],
-      [x + 0.035, y - 0.03, z],
-      [x + 0.04, y + h, z],
-      pick([0x94b951, 0xc9da66, 0xbad556, 0x8daa42]),
-      85,
-    )
+    const h = 0.1 + random() * 0.17
+    const color = pick([0x94b951, 0xc9da66, 0xbad556, 0x8daa42])
+    for (const side of [-1, 1, 0]) {
+      vertex([x, side ? y - 0.03 : y + h, z], color, side ? 0 : 85)
+      foliage[foliage.length - 4] = side * 127
+      foliage[foliage.length - 3] = side ? 0 : 127
+      foliage[foliage.length - 1] = -127
+    }
     if (random() < 0.042)
       crown(x, y + h, z, 0.062, 0.057, pick([0xfff8d5, 0xffc443, 0xfff6df, 0xf38b65]), 5)
   }
-  return { position: new Float32Array(positions), tint: new Uint8Array(tints) }
+  // Coarse distant tree belt fills the backdrop when circling the tower.
+  for (let i = 0; i < 46; i++) {
+    const angle = i * 2.4,
+      r = 10 + random() * 9
+    const x = sin(angle) * r,
+      z = cos(angle) * r
+    if (abs(x) < 5.5 || abs(z) > 19) continue
+    const y = ground(x, z)
+    taper(x, y - 0.4, z, 0.18, 0.09, 2.35, 0x80503b, 6)
+    for (let j = 0; j < 4; j++)
+      crown(x + sin(j * 2) * 0.63, y + 1.9 + j * 0.36, z + cos(j * 2) * 0.6, 1, 1.35, pick(oak))
+  }
+  return {
+    foliage: new Int8Array(foliage),
+    position: new Float32Array(positions),
+    tint: new Uint8Array(tints),
+  }
 }

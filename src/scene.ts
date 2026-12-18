@@ -1,19 +1,24 @@
 import { Camera, Geometry, Mesh, Program, Renderer, RenderTarget } from 'ogl'
 import { garden } from './garden'
+import { gardenOrbit } from './orbit'
 import vertex from './garden.vert?raw'
 import fragment from './garden.frag?raw'
 
 export function createScene(canvas: HTMLCanvasElement) {
   const renderer = new Renderer({ canvas, antialias: true })
   const { gl } = renderer
-  const { position, tint } = garden()
+  const { position, tint, foliage } = garden()
   const geometry = new Geometry(gl, {
     position: { size: 3, data: position },
+    foliage: { size: 4, data: foliage, normalized: true, type: gl.BYTE },
     tint: { size: 4, data: tint, normalized: true, type: gl.UNSIGNED_BYTE },
   })
   const camera = new Camera(gl, { near: 0.1, far: 65 })
-  camera.position.set(0, 16.45, 26)
-  camera.lookAt([0, 1.45, 0])
+  let frame = 0,
+    paused = true
+  const orbit = gardenOrbit(camera, canvas, () => {
+    if (paused && !frame) frame = requestAnimationFrame(tick)
+  })
 
   // Bake once. Two color channels store depth without a depth texture extension.
   const light = new Camera(gl, { left: -10, right: 10, top: 10, bottom: -10, near: 0.1, far: 40 })
@@ -68,6 +73,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     start = performance.now()
   function draw() {
     if (camera.type !== 'orthographic') return
+    orbit.update()
     draws = 0
     renderer.render({ scene, camera })
     if (trace && ++frames === 120) {
@@ -98,17 +104,18 @@ export function createScene(canvas: HTMLCanvasElement) {
     },
   )
   observer.observe(canvas.parentElement!)
-  let frame = 0,
-    previous = performance.now()
+  let previous = performance.now()
   function tick(now: number) {
-    time.value += Math.min(0.1, (now - previous) / 1000)
+    if (!paused) time.value += Math.min(0.1, (now - previous) / 1000)
     previous = now
     draw()
-    frame = requestAnimationFrame(tick)
+    frame = paused ? 0 : requestAnimationFrame(tick)
   }
   return {
-    setPaused(paused: boolean) {
+    setPaused(value: boolean) {
+      paused = value
       cancelAnimationFrame(frame)
+      frame = 0
       if (!paused) {
         previous = start = performance.now()
         frames = 0
@@ -121,6 +128,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     },
     dispose() {
       cancelAnimationFrame(frame)
+      orbit.remove()
       observer.disconnect()
       geometry.remove()
       depth.remove()
