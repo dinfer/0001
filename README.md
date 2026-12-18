@@ -1,11 +1,12 @@
-# ORBIT 01
+# 春日石塔庭院
 
-移动端游戏脚手架。使用 Node.js 24，运行 `npm ci` 和 `npm run dev`，打开开发服务器输出的 `/0001/` 路径。
+竖屏 3D 场景原型。使用 Node.js 24，依次执行 `npm ci`、`npm test`、`npm run dev`，从开发服务器的 `/0001/` 路径进入。需要 WebGL 2。右下角按钮可切换暮色和暂停风动，默认遵循设备的减少动态效果设置。
 
-- `src/scene.ts` 管理 OGL 渲染循环、画布尺寸和资源释放。占位星球位于 `src/planet.frag`。
-- `src/main.tsx` 使用 Preact 和 use-mutative 管理 HUD、暂停和点击计数。逐帧动画保留在场景中。
-- `uno.config.ts` 启用 UnoCSS presetWind3。入口在工具类之前加载 @unocss/reset/tailwind.css。
+- `src/garden.ts` 按固定种子生成庭院网格，顶点颜色的第四个通道保存风动权重。
+- `src/scene.ts` 设置 OGL 正交相机、静态阴影和渲染循环。阴影按初始姿态烘焙，不随草叶和旗帜摆动。
+- `src/garden.vert` 和 `src/garden.frag` 负责风动、漫反射、阴影采样和远景雾。
+- `src/main.tsx` 用 Preact 和 use-mutative 管理 HUD。Tailwind reset 在 UnoCSS Wind3 工具类之前加载。
 
-`npm run build` 先检查类型，再生成 `dist/`。用 `npm run preview` 在本地验证生产构建。
+使用 `/0001/?stats` 在控制台每 120 帧查看帧率、三角形数量、绘制次数、DPR 和 GL 错误码。帧率以实际设备为准。几何测试检查确定性、数据布局、坐标和十万三角形预算。
 
-在 GitHub 的 Settings → Pages 中将 Source 设为 GitHub Actions。推送至 main 或手动运行 Deploy Pages 即可部署。仓库改名时同步修改 vite.config.ts 的 base。
+`npm run build` 检查类型并生成 dist。推送至 main 后由 GitHub Actions 测试、构建并部署 GitHub Pages。

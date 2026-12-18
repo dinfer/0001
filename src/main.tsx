@@ -9,42 +9,74 @@ import './style.css'
 function App() {
   const canvas = useRef<HTMLCanvasElement>(null)
   const scene = useRef<ReturnType<typeof createScene> | null>(null)
-  const [state, update] = useMutative({ paused: false, taps: 0 })
+  const [state, update] = useMutative({
+    paused: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    sunset: false,
+    unavailable: false,
+  })
 
   useEffect(() => {
-    scene.current = createScene(canvas.current!)
+    const element = canvas.current!
+    if (!element.getContext('webgl2', { antialias: true })) {
+      update((draft) => {
+        draft.unavailable = true
+      })
+      return
+    }
+    scene.current = createScene(element)
     return () => scene.current?.dispose()
   }, [])
   useEffect(() => scene.current?.setPaused(state.paused), [state.paused])
+  useEffect(() => scene.current?.setSunset(state.sunset), [state.sunset])
 
   return (
-    <main class="fixed inset-0">
-      <canvas ref={canvas} class="absolute inset-0 touch-none" aria-label="星球场景"
-        onPointerDown={event => {
-          if (!state.paused && event.isPrimary && event.button === 0)
-            update(draft => { draft.taps++ })
-        }}
-      />
-      <section class="hud absolute inset-0 flex flex-col justify-between pointer-events-none">
-        <header class="flex items-center justify-between">
-          <strong class="tracking-[.25em]">ORBIT <span class="text-cyan-300">01</span></strong>
-          <button class="pointer-events-auto w-12 h-12 rounded-full grid place-items-center"
-            aria-label={state.paused ? '继续' : '暂停'}
-            onClick={() => update(draft => { draft.paused = !draft.paused })}>
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-              <path d={state.paused ? 'M5 2L18 10L5 18Z' : 'M4 3h4v14H4zM12 3h4v14h-4z'} />
+    <main class="fixed inset-0 mx-auto overflow-hidden">
+      <canvas ref={canvas} class="absolute inset-0 touch-none" aria-label="春日石塔庭院" />
+      {state.unavailable ? (
+        <p role="alert">此场景需要 WebGL 2 支持</p>
+      ) : (
+        <nav class="absolute flex gap-3" aria-label="场景控制">
+          <button
+            aria-label="暮色"
+            aria-pressed={state.sunset}
+            onClick={() =>
+              update((draft) => {
+                draft.sunset = !draft.sunset
+              })
+            }
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            >
+              {state.sunset ? (
+                <path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z" />
+              ) : (
+                <>
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+                </>
+              )}
             </svg>
           </button>
-        </header>
-        <footer class="text-center text-sm tracking-widest">
-          <output class="block font-mono text-3xl text-cyan-200 mb-2">
-            {String(state.taps).padStart(3, '0')}
-          </output>
-          {state.paused ? '已暂停' : '点击屏幕计数'}
-        </footer>
-      </section>
+          <button
+            aria-label={state.paused ? '继续' : '暂停'}
+            onClick={() =>
+              update((draft) => {
+                draft.paused = !draft.paused
+              })
+            }
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d={state.paused ? 'M6 3L21 12L6 21Z' : 'M5 4h5v16H5zM14 4h5v16h-5z'} />
+            </svg>
+          </button>
+        </nav>
+      )}
     </main>
   )
 }
-
 render(<App />, document.getElementById('app')!)
