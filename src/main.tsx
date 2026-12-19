@@ -17,7 +17,7 @@ function App() {
 
   useEffect(() => {
     const element = canvas.current!
-    if (!element.getContext('webgl2', { antialias: true })) {
+    if (!element.getContext('webgl2', { antialias: false })) {
       update((draft) => {
         draft.unavailable = true
       })

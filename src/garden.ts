@@ -19,20 +19,12 @@ function trail(z: number) {
 
 // Solid geometry and an instanced layer of cutout foliage share a fixed layout.
 export function garden(seed = 37) {
-  const cards: number[] = []
+  const cards: number[] = [],
+    blades: number[] = []
   let details = 57
   const variation = () => (details = (Math.imul(details, 1664525) + 1013904223) >>> 0) / 4294967296
   // Each card has a center, width, normal, height, tint and atlas cell.
-  function card(
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    n: Point,
-    color: number,
-    leaf: boolean,
-  ) {
+  function card(x: number, y: number, z: number, w: number, h: number, n: Point, color: number) {
     cards.push(
       x,
       y,
@@ -43,13 +35,13 @@ export function garden(seed = 37) {
       (color >> 16) / 255,
       ((color >> 8) & 255) / 255,
       (color & 255) / 255,
-      Math.floor(variation() * 4) + (leaf ? 4 : 0),
+      Math.floor(variation() * 4),
     )
   }
   const positions: number[] = [],
     tints: number[] = [],
     foliage: number[] = []
-  // Signed bytes: smooth canopy normal or grass coordinates, plus a material tag.
+  // Signed bytes: smooth canopy normal or face coordinates, plus a material tag.
   let canopy: Point | undefined
   let surface = 0
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -140,6 +132,18 @@ export function garden(seed = 37) {
     quad(base[0], base[1], base[2], base[3], color)
   }
   function crown(x: number, y: number, z: number, r: number, h: number, color: number, n = 7) {
+    if (r < 0.15) {
+      // Tiny flower heads and pebbles only need one equatorial ring.
+      const top: Point = [x, y + h, z],
+        bottom: Point = [x, y - h, z]
+      for (let i = 0; i < 4; i++) {
+        const a = polar(x, y, z, r, (i * PI) / 2),
+          b = polar(x, y, z, r, ((i + 1) * PI) / 2)
+        tri(a, b, top, color)
+        tri(b, a, bottom, color)
+      }
+      return
+    }
     if (r > 0.2) canopy = [x, y, z]
     const ring = (i: number, t: number) =>
       polar(x, y + h * t, z, r * (0.92 + random() * 0.16), (tau * i) / n)
@@ -159,7 +163,7 @@ export function garden(seed = 37) {
           span = Math.sqrt(1 - v * v)
         const n: Point = [sin(a) * span, v, cos(a) * span]
         const size = 0.32 + variation() * 0.17
-        card(x + r * n[0], y + h * v * 0.9, z + r * n[2], size, size, n, color, true)
+        card(x + r * n[0] * 1.04, y + h * v, z + r * n[2] * 1.04, size, size, n, color)
       }
     }
     canopy = undefined
@@ -174,12 +178,11 @@ export function garden(seed = 37) {
     const x = u + shoulder * trail(max(0, z)) + 0.05 * sin(z * 8 + u * 5)
     return [x, ground(x, z), z]
   }
-  // The peripheral strips
-  // share boundary vertices and grow coarser beyond the original field.
+  // The peripheral strips share boundary vertices and grow coarser beyond the courtyard.
   function strip(a: number, b: number, central: boolean) {
     for (let z = -26; z < 26;) {
       const outer = z < -22 || z >= 22
-      const next = z + (outer ? 2 : 0.5)
+      const next = z + (outer ? 2 : z < -6 || z >= 10 ? 1 : 0.5)
       const palette = z > 0 && abs((a + b) / 2) < 0.6 ? earth : meadow
       const color = central && !outer ? pick(palette) : palette[0]
       quad(land(a, z), land(b, z), land(b, next), land(a, next), color)
@@ -195,22 +198,37 @@ export function garden(seed = 37) {
   const timber = 0x744434
   const tx = towerX,
     tz = towerZ
-  taper(tx, -0.18, tz, 1.52, 1.43, 4.36, 0xc39f7d, 48)
-  for (let row = 0; row < 16; row++) {
-    const n = 24
-    for (let i = 0; i < n; i++) {
-      const a = (tau * (i + 0.5 * (row % 2))) / n
-      const r = 1.435 - row * 0.006 + random() * 0.017
-      block(
-        ...polar(tx, 0.13 + row * 0.26, tz, r, a),
-        (r * tau) / n + 0.017,
-        0.253,
-        0.21,
-        a,
-        pick(stone),
-      )
+  // A continuous shell with two spans per brick. Shared positions close
+  // the joints, the fragment shader rounds only the edges of each course.
+  function masonry(
+    cx: number,
+    cz: number,
+    r: number,
+    top: number,
+    base: number,
+    height: number,
+    start: number,
+    end: number,
+    count: number,
+    tag: 48 | 64,
+  ) {
+    for (let i = 0; i < count; i++) {
+      const point = (j: number, upper: boolean): Point => {
+        const a = start + ((end - start) * j) / count
+        const p = polar(cx, base + (upper ? height : 0), cz, upper ? top : r, a)
+        if (tag !== 48) p[1] += ground(p[0], p[2])
+        return p
+      }
+      const first = foliage.length
+      quad(point(i, false), point(i + 1, false), point(i + 1, true), point(i, true), 0xedd7b3)
+      for (let k = 0; k < 6; k++) {
+        foliage[first + k * 4] = ((i % 2) + [0, 1, 1, 0, 1, 0][k]) * 63
+        foliage[first + k * 4 + 1] = [0, 0, 1, 0, 1, 1][k] * 126
+        foliage[first + k * 4 + 3] = tag
+      }
     }
   }
+  masonry(tx, tz, 1.55, 1.46, -0.1, 4.26, 0, tau, 48, 48)
   for (const y of [0.14, 2.46, 4.02])
     taper(tx, y, tz, 1.61 - y * 0.024, 1.59 - y * 0.024, 0.12, 0xf7ddb4, 48)
 
@@ -327,23 +345,59 @@ export function garden(seed = 37) {
     }
   }
 
-  // Curved garden wall with limestone coping and a break for the path.
-  for (let row = 0; row < 4; row++)
-    for (let i = -24; i <= 24; i++) {
-      const a = (i + 0.5 * (row % 2)) * 0.145
-      if (abs(a - 0.27) < 0.26 || abs(a) > PI) continue
-      const [x, _, z] = polar(0, 0, -0.52, 3.65, a)
-      block(
-        x,
-        ground(x, z) + row * 0.22 + 0.035,
-        z,
-        0.54,
-        row === 3 ? 0.15 : 0.23,
-        row === 3 ? 0.55 : 0.41,
-        a,
-        row === 3 ? 0xffe1ac : pick(stone),
+  // The cap, inner and outer wall use the same arc subdivisions.
+  const start = 0.58,
+    end = tau - 0.05,
+    spans = 80
+  for (const r of [3.44, 3.86]) masonry(0, -0.52, r, r, -0.14, 0.76, start, end, spans, 64)
+  function wallPoint(i: number, r: number, h: number): Point {
+    const p = polar(0, 0, -0.52, r, start + ((end - start) * i) / spans)
+    p[1] = ground(p[0], p[2]) + h
+    return p
+  }
+  for (let i = 0; i < spans; i++) {
+    const capColor = stone[Math.floor(i / 2) % stone.length]
+    for (const r of [3.38, 3.92]) {
+      quad(
+        wallPoint(i, r, 0.56),
+        wallPoint(i + 1, r, 0.56),
+        wallPoint(i + 1, r, 0.73),
+        wallPoint(i, r, 0.73),
+        capColor,
+      )
+      const inner = r < 3.65 ? 3.44 : 3.86
+      quad(
+        wallPoint(i, r, 0.56),
+        wallPoint(i + 1, r, 0.56),
+        wallPoint(i + 1, inner, 0.56),
+        wallPoint(i, inner, 0.56),
+        capColor,
       )
     }
+    quad(
+      wallPoint(i, 3.38, 0.73),
+      wallPoint(i + 1, 3.38, 0.73),
+      wallPoint(i + 1, 3.92, 0.73),
+      wallPoint(i, 3.92, 0.73),
+      capColor,
+    )
+  }
+  for (const i of [0, spans]) {
+    quad(
+      wallPoint(i, 3.44, -0.14),
+      wallPoint(i, 3.86, -0.14),
+      wallPoint(i, 3.86, 0.62),
+      wallPoint(i, 3.44, 0.62),
+      stone[0],
+    )
+    quad(
+      wallPoint(i, 3.38, 0.56),
+      wallPoint(i, 3.92, 0.56),
+      wallPoint(i, 3.92, 0.73),
+      wallPoint(i, 3.38, 0.73),
+      stone[0],
+    )
+  }
 
   function tree(x: number, z: number, size: number, palette: number[]) {
     const y = ground(x, z)
@@ -377,6 +431,7 @@ export function garden(seed = 37) {
       const r = 0.32 + random() * 0.58
       crown(x, ground(x, z) + r * 0.42, z, r, r, pick(oak))
     }
+  // One rooted triangle per blade. Orientation, lean and wind are independent of the camera.
   for (let i = 0; i < 15000; i++) {
     const x = random() * 11 - 5.5,
       z = random() * 23 - 6,
@@ -387,7 +442,34 @@ export function garden(seed = 37) {
     }
     const h = 0.18 + random() * 0.22
     const color = pick([0xa2c254, 0xc3d96c, 0xc1d364, 0x9fbc55])
-    if (z < 11) card(x, y - 0.04, z, 0.39 + variation() * 0.21, h, [0, 1, 0], color, false)
+    const distance = hypot(x, z)
+    const wallDistance = abs(hypot(x, z + 0.52) - 3.65)
+    const grassScale = Math.min(1, (5.55 - abs(x)) * 0.85, (6.1 + z) * 0.8, (10.8 - distance) * 0.34)
+    if (grassScale > 0.15 && wallDistance > 0.21 && hypot(x - tx, z - tz) > 1.6) {
+      const nearby = distance < 7
+      for (let j = 0; j < (nearby ? 5 : 2); j++) {
+        const a = ((j + variation()) * tau) / 5
+        const bx = x + 0.11 * sin(a),
+          bz = z + 0.11 * cos(a)
+        if (bz > 0 && abs(bx - trail(bz)) < 0.43) continue
+        const width = (0.025 + variation() * 0.025) * (nearby ? 1 : 1.45)
+        const twist = a + variation() * 2
+        blades.push(
+          bx,
+          ground(bx, bz) - 0.024,
+          bz,
+          h * grassScale * (0.58 + variation() * 0.43),
+          width * sin(twist),
+          width * cos(twist),
+          0.105 * sin(a),
+          0.105 * cos(a),
+          (color >> 16) / 255,
+          ((color >> 8) & 255) / 255,
+          (color & 255) / 255,
+          variation(),
+        )
+      }
+    }
     if (random() < 0.018)
       crown(x, y + h * 0.6, z, 0.052, 0.032, pick([0xfff8d5, 0xffc443, 0xfff6df, 0xf38b65]), 4)
   }
@@ -437,7 +519,7 @@ export function garden(seed = 37) {
     const h = variation() * 3.9
     const a = -0.51 + 0.19 * sin(2 * h) + 0.55 * (variation() - 0.5) * (1.1 - h / 4.2)
     const [x, y, z] = polar(tx, h, tz, 1.62 - h * 0.02, a)
-    card(x, y, z, 0.23, 0.24, [sin(a), 0.25, cos(a)], pick(oak), true)
+    card(x, y, z, 0.23, 0.24, [sin(a), 0.25, cos(a)], pick(oak))
   }
   // White flowers amongst the trailing ivy.
   for (let i = 0; i < 45; i++) {
@@ -459,6 +541,7 @@ export function garden(seed = 37) {
   }
   return {
     cards: new Float32Array(cards),
+    blades: new Float32Array(blades),
     foliage: new Int8Array(foliage),
     position: new Float32Array(positions),
     tint: new Uint8Array(tints),

@@ -1,5 +1,7 @@
 import { Camera, Geometry, Mesh, Program, Renderer, RenderTarget, Triangle } from 'ogl'
 import { garden } from './garden'
+import { sceneTarget } from './sampling'
+import grassVertex from './grass.vert?raw'
 import { brushes } from './brushes'
 import leafVertex from './leaves.vert?raw'
 import lens from './lens.frag?raw'
@@ -9,9 +11,9 @@ import vertex from './garden.vert?raw'
 import fragment from './garden.frag?raw'
 
 export function createScene(canvas: HTMLCanvasElement) {
-  const renderer = new Renderer({ canvas, antialias: true })
+  const renderer = new Renderer({ canvas, antialias: false })
   const { gl } = renderer
-  const { position, tint, foliage, cards } = garden()
+  const { position, tint, foliage, cards, blades } = garden()
   const geometry = new Geometry(gl, {
     position: { size: 3, data: position },
     foliage: { size: 4, data: foliage, normalized: true, type: gl.BYTE },
@@ -68,30 +70,37 @@ export function createScene(canvas: HTMLCanvasElement) {
   const atlas = brushes(gl)
   const define = (source: string, name: string) =>
     source.replace('#version 300 es', '#version 300 es\n#define ' + name)
+  const sampling = sceneTarget(renderer)
+  const coverageAA = { value: false }
   const leafProgram = new Program(gl, {
     vertex: leafVertex,
     fragment: define(fragment, 'CUTOUT'),
     cullFace: false,
-    uniforms: { ...common, brushes: { value: atlas } },
+    uniforms: { ...common, coverageAA, brushes: { value: atlas } },
   })
-  const cardGeometry = new Geometry(gl, {
-    position: { size: 2, data: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]) },
-    index: { data: new Uint16Array([0, 1, 2, 0, 2, 3]) },
-    centerWidth: { size: 4, data: cards, stride: 48, instanced: 1 },
-  })
-  for (const [name, offset] of [
-    ['normalHeight', 16],
-    ['pigment', 32],
-  ] as const) {
-    cardGeometry.addAttribute(name, {
-      size: 4,
-      data: cards,
-      stride: 48,
-      offset,
-      instanced: 1,
-      buffer: cardGeometry.attributes.centerWidth.buffer,
+  // Share one interleaved buffer per vegetation layer. Each record is three vec4s.
+  function instances(data: Float32Array, names: [string, string, string], quad: boolean) {
+    const mesh = new Geometry(gl, {
+      position: {
+        size: 2,
+        data: quad ? new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]) : new Float32Array([-1, 0, 1, 0, 0, 1]),
+      },
+      [names[0]]: { size: 4, data, stride: 48, instanced: 1 },
     })
+    if (quad) mesh.addAttribute('index', { data: new Uint16Array([0, 1, 2, 0, 2, 3]) })
+    for (let i = 1; i < names.length; i++) {
+      mesh.addAttribute(names[i], {
+        size: 4,
+        data,
+        stride: 48,
+        offset: i * 16,
+        instanced: 1,
+        buffer: mesh.attributes[names[0]].buffer,
+      })
+    }
+    return mesh
   }
+  const cardGeometry = instances(cards, ['centerWidth', 'normalHeight', 'pigment'], true)
   const leaves = new Mesh(gl, {
     geometry: cardGeometry,
     program: leafProgram,
@@ -99,13 +108,32 @@ export function createScene(canvas: HTMLCanvasElement) {
     renderOrder: 1,
   })
   leaves.setParent(scene)
+  leaves.onBeforeRender(() => {
+    if (coverageAA.value) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE)
+  })
+  leaves.onAfterRender(() => gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE))
+
+  const grassProgram = new Program(gl, {
+    vertex: grassVertex,
+    fragment: define(fragment, 'GRASS'),
+    cullFace: false,
+    uniforms: { ...common },
+  })
+  const grassGeometry = instances(blades, ['rootHeight', 'widthLean', 'pigment'], false)
+  const grass = new Mesh(gl, {
+    geometry: grassGeometry,
+    program: grassProgram,
+    frustumCulled: false,
+    renderOrder: 2,
+  })
+  grass.setParent(scene)
 
   const screenGeometry = new Triangle(gl)
   const screenVertex = `#version 300 es
     in vec2 position;
     out vec2 screen;
     void main(){screen=position*.5+.5;gl_Position=vec4(position,1.,1.);}`
-  const color = new RenderTarget(gl, { width: 1, height: 1 })
+  const color = sampling.resolved
   const soft = new RenderTarget(gl, { width: 1, height: 1, depth: false })
   function fullscreen(fragment: string, uniforms: Record<string, { value: unknown }>) {
     const program = new Program(gl, {
@@ -120,16 +148,22 @@ export function createScene(canvas: HTMLCanvasElement) {
   const backdrop = fullscreen(sky, { sunset })
   backdrop.renderOrder = -1
   backdrop.setParent(scene)
-  const blur = fullscreen(lens, { source: { value: color.texture } })
-  const composite = fullscreen(define(lens, 'COMPOSITE'), {
+  const lensInputs = {
     source: { value: color.texture },
+    depthMap: { value: color.depthTexture },
+    focus,
+    planes: { value: [camera.near, camera.far] },
+  }
+  const blur = fullscreen(lens, { ...lensInputs })
+  const composite = fullscreen(define(lens, 'COMPOSITE'), {
+    ...lensInputs,
     soft: { value: soft.texture },
   })
   const trace = new URLSearchParams(location.search).has('stats')
   let draws = 0,
     ready = false
   if (trace)
-    for (const mesh of [scene, leaves, backdrop, blur, composite])
+    for (const mesh of [scene, leaves, grass, backdrop, blur, composite])
       mesh.onBeforeRender(() => {
         draws++
       })
@@ -139,13 +173,15 @@ export function createScene(canvas: HTMLCanvasElement) {
     if (!ready) return
     focus.value = orbit.update()
     draws = 0
-    renderer.render({ scene, camera, target: color })
+    renderer.render({ scene, camera, target: sampling.output })
+    sampling.resolve()
     renderer.render({ scene: blur, target: soft })
     renderer.render({ scene: composite })
     if (trace && ++frames === 120) {
       console.table({
         fps: 120000 / (performance.now() - start),
-        triangles: position.length / 9 + cards.length / 6 + 3,
+        triangles: position.length / 9 + cards.length / 6 + blades.length / 12 + 3,
+        samples: sampling.samples,
         drawsPerFrame: draws,
         dpr: renderer.dpr,
         error: gl.getError(),
@@ -163,7 +199,8 @@ export function createScene(canvas: HTMLCanvasElement) {
       if (!width || !height) return
       renderer.dpr = Math.min(devicePixelRatio, 1.5)
       renderer.setSize(width, height)
-      color.setSize(canvas.width, canvas.height)
+      sampling.resize(canvas.width, canvas.height)
+      coverageAA.value = sampling.samples > 1
       soft.setSize(Math.ceil(canvas.width / 2), Math.ceil(canvas.height / 2))
       const halfHeight = Math.max(7.2, (3.75 * height) / width)
       camera.perspective({
@@ -204,12 +241,15 @@ export function createScene(canvas: HTMLCanvasElement) {
       geometry.remove()
       depth.remove()
       program.remove()
+      sampling.dispose()
+      grassProgram.remove()
+      grassGeometry.remove()
       cardGeometry.remove()
       screenGeometry.remove()
       leafProgram.remove()
       for (const mesh of [backdrop, blur, composite]) mesh.program.remove()
       gl.deleteTexture(atlas.texture)
-      for (const pass of [target, color, soft]) {
+      for (const pass of [target, soft]) {
         gl.deleteTexture(pass.texture.texture)
         if (pass.depthBuffer) gl.deleteRenderbuffer(pass.depthBuffer)
         gl.deleteFramebuffer(pass.buffer)

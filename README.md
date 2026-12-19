@@ -5,8 +5,9 @@
 - `src/garden.ts` 按固定种子生成庭院网格，顶点颜色的第四个通道保存风动权重。
 - `src/scene.ts` 设置 OGL 透视相机、静态阴影和渲染循环。阴影按初始姿态烘焙，不随草叶和旗帜摆动。
 - `src/garden.vert` 和 `src/garden.frag` 负责风动、漫反射、阴影采样和远景雾。
-- `src/brushes.ts` 创建草叶和树叶图集，`src/leaves.vert` 负责实例化叶簇。
+- `src/brushes.ts` 创建叶簇图集，`src/leaves.vert` 将叶簇固定在树冠切面上。`src/grass.vert` 使用有独立朝向和倾斜的三角草叶。
 - `src/lens.frag` 根据镜头与庭院中心的距离对焦，以半分辨率处理景深。
+- `src/sampling.ts` 为场景选择 4× 或 2× MSAA，无法使用时回退至单采样。叶簇使用 Alpha-to-Coverage，景深读取独立深度纹理。
 - `src/main.tsx` 用 Preact 和 use-mutative 管理 HUD。Tailwind reset 在 UnoCSS Wind3 工具类之前加载。
 
 使用 `/0001/?stats` 在控制台每 120 帧查看帧率、三角形数量、绘制次数、DPR 和 GL 错误码。帧率以实际设备为准。几何测试检查确定性、数据布局、坐标和十万三角形预算。

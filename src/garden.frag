@@ -8,6 +8,7 @@ uniform float sunset, focus;
 #ifdef CUTOUT
 in vec2 brushUV;
 uniform sampler2D brushes;
+uniform bool coverageAA;
 #endif
 out vec4 pixel;
 
@@ -31,10 +32,33 @@ float visibility() {
   return mix(light/9.0,1.0,smoothstep(0.41,0.49,edge));
 }
 
+// Round the mortar shoulders without rounding the entire face. The
+// interpolation runs half a brick per segment, including at the wrap seam.
+void masonry(inout vec3 normal,inout vec3 base,inout float ao){
+  bool tower=plant.w<0.44;
+  vec2 radial=normalize(world.xz-(tower ? vec2(-0.62,-0.8) : vec2(0.,-0.52)));
+  vec3 outward=vec3(radial.x,0.,radial.y);
+  vec3 tangent=vec3(radial.y,0.,-radial.x);
+  float side=sign(dot(normal,outward));
+  vec2 uv=plant.xy*(127./126.);
+  uv.y=tower ? world.y/0.26 : (uv.y*0.76-0.12)/0.22;
+  vec2 filterWidth=min(fwidth(uv),vec2(0.45));
+  uv.x+=0.5*mod(floor(uv.y),2.);
+  vec2 local=fract(uv)-0.5;
+  vec2 edge=0.5-abs(local);
+  vec2 bevel=1.-smoothstep(vec2(0.),vec2(0.089,0.146)+filterWidth*0.45,edge);
+  vec2 slope=sign(local)*bevel;
+  normal=normalize(side*outward+0.49*(slope.x*tangent+slope.y*vec3(0,1,0)));
+  ao*=1.-0.24*max(bevel.x,bevel.y);
+  float tint=noise((world.xz-local.x*tangent.xz*(tower?0.4:0.52))*3.+floor(uv.y)*0.72);
+  base*=0.96+0.08*tint;
+}
+
 void main() {
+  float coverage=1.;
   vec3 base=albedo;
   vec3 normal;
-  bool leaves=plant.w>0.5;
+  bool leaves=plant.w>0.8;
   float ao=1.;
   vec2 p=world.xz;
   float tower=length(p-vec2(-0.62,-0.8));
@@ -44,12 +68,17 @@ void main() {
   float patchiness=noise(p*0.7)+0.32*noise(p*3.7)-0.66;
 #ifdef CUTOUT
   vec4 brush=texture(brushes,brushUV);
-  if(brush.a<0.34) discard;
+  coverage=smoothstep(0.1,0.74,brush.a);
+  if(coverage < (coverageAA ? 0.01 : 0.5)) discard;
   normal=normalize(plant.xyz);
   base *= 0.79+0.29*brush.r;
+#elif defined(GRASS)
+  normal=plant.xyz;
 #else
   normal=normalize(cross(dFdx(world),dFdy(world)));
-  if(leaves) {
+  if(plant.w>0.32 && plant.w<0.6){
+    masonry(normal,base,ao);
+  }else if(leaves) {
     normal=normalize(plant.xyz);
     base*=0.95;
   } else if(plant.w>0.1) {
@@ -90,7 +119,5 @@ void main() {
   float distanceToFocus=viewDepth-focus;
   float haze=smoothstep(3.,24.,distanceToFocus);
   vec3 mist=mix(vec3(0.81,0.91,0.93),vec3(1.,0.72,0.52),sunset);
-  // Store signed defocus in alpha to avoid sampling a second depth texture.
-  float coc=sign(distanceToFocus)*smoothstep(2.3,10.,abs(distanceToFocus));
-  pixel=vec4(mix(color,mist,0.02+0.96*haze),0.5+0.5*coc);
+  pixel=vec4(mix(color,mist,0.02+0.96*haze),coverage);
 }
